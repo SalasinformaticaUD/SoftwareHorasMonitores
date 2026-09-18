@@ -70,7 +70,7 @@ def test_electrical_commitment_act_uses_the_2026_iii_template_content():
     assert len(generator.sanction_items) == 10
     assert generator.commitment_heading.endswith(".")
     assert generator.duty_heading.endswith(".")
-    assert "período académico 2026-III" in generator.commitment_items[3][1]
+    assert "período académico <b>2026-III</b>" in generator.commitment_items[3][1]
     assert "devolución del chaleco" in generator.commitment_items[4][1]
     assert "No portar el chaleco" in generator.sanction_items[-1][1]
 

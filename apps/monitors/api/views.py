@@ -19,11 +19,18 @@ from apps.monitors.services import (
 )
 
 
+class MonitorPagination(OptionalPageNumberPagination):
+    # The monitor administration view loads a complete semester at once.
+    # Keep explicit pagination metadata, but do not silently omit monitors
+    # after the first 20 records when the consumer requests only page 1.
+    page_size = 100
+
+
 class MonitorViewSet(viewsets.ModelViewSet):
     serializer_class = MonitorSerializer
     queryset = Monitor.objects.all()
     permission_classes = [IsAdminOrLeader]
-    pagination_class = OptionalPageNumberPagination
+    pagination_class = MonitorPagination
 
     def get_queryset(self):
         return visible_monitors_for_user(self.request.user).order_by("full_name", "id")

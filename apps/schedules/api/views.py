@@ -2,12 +2,14 @@ from hashlib import sha256
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from rest_framework import decorators, response, status, viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from apps.common.choices import UserRoleChoices
+from apps.common.choices import DepartmentChoices, UserRoleChoices
 from apps.common.pagination import OptionalPageNumberPagination
 from apps.common.permissions import IsAdminOrLeader
+from apps.common.utils import normalize_text
 from apps.monitors.models import AcademicSemester
 from apps.monitors.selectors import visible_monitors_for_user
 from apps.schedules.selectors import visible_schedule_exceptions_for_user
@@ -59,7 +61,49 @@ class ScheduleViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         monitors = visible_monitors_for_user(self.request.user)
-        return self.queryset.filter(monitor__in=monitors).order_by(
+        queryset = self.queryset.filter(monitor__in=monitors)
+
+        search = next(
+            (
+                self.request.query_params.get(parameter, "").strip()
+                for parameter in ("search", "query", "q")
+                if self.request.query_params.get(parameter, "").strip()
+            ),
+            "",
+        )
+        if search:
+            for term in normalize_text(search).split():
+                queryset = queryset.filter(
+                    Q(monitor__normalized_full_name__contains=term)
+                    | Q(monitor__codigo_estudiante__icontains=term)
+                    | Q(monitor__numero_documento__icontains=term)
+                    | Q(monitor__user__email__icontains=term)
+                )
+
+        department = self.request.query_params.get(
+            "department",
+            self.request.query_params.get("dependencia", ""),
+        ).strip()
+        if department and department not in {"all", "todos", "todas"}:
+            if department not in DepartmentChoices.values:
+                return queryset.none()
+            queryset = queryset.filter(monitor__department=department)
+
+        monitor_status = self.request.query_params.get(
+            "monitor_status",
+            self.request.query_params.get(
+                "monitor_is_active",
+                self.request.query_params.get("status", self.request.query_params.get("estado", "")),
+            ),
+        ).strip().lower()
+        if monitor_status in {"active", "activo", "activos", "true", "1"}:
+            queryset = queryset.filter(monitor__is_active=True)
+        elif monitor_status in {"inactive", "inactivo", "inactivos", "false", "0"}:
+            queryset = queryset.filter(monitor__is_active=False)
+        elif monitor_status and monitor_status not in {"all", "todos"}:
+            return queryset.none()
+
+        return queryset.order_by(
             "monitor__full_name", "weekday", "start_time", "id"
         )
 

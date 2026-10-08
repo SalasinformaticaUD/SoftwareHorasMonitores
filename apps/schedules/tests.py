@@ -80,6 +80,67 @@ class ScheduleWorkbookAndExceptionTests(APITestCase):
         )
         self.assertNotEqual(primero.id, segundo.id)
 
+    def test_busqueda_y_filtros_se_aplican_antes_de_paginar(self):
+        filler_monitors = Monitor.objects.bulk_create(
+            [
+                Monitor(
+                    semester=self.semester,
+                    codigo_estudiante=f"20261{index:04d}",
+                    full_name=f"AAA Monitor {index:02d}",
+                    department=DepartmentChoices.INFORMATICS_LABS,
+                )
+                for index in range(25)
+            ]
+        )
+        Schedule.objects.bulk_create(
+            [
+                Schedule(
+                    monitor=monitor,
+                    weekday=Schedule.Weekday.MONDAY,
+                    start_time="08:00",
+                    end_time="10:00",
+                )
+                for monitor in filler_monitors
+            ]
+        )
+        target_user = User.objects.create_user(
+            username="martin-schedule",
+            email="martin.acevedo@example.test",
+            password="password",
+            role=UserRoleChoices.MONITOR,
+            department=DepartmentChoices.ELECTRICAL,
+        )
+        target_monitor = Monitor.objects.create(
+            semester=self.semester,
+            user=target_user,
+            codigo_estudiante="20231005022",
+            numero_documento="1057462837",
+            full_name="MARTÍN ALEJANDRO ACEVEDO MERCHÁN",
+            department=DepartmentChoices.ELECTRICAL,
+        )
+        target_schedule = Schedule.objects.create(
+            monitor=target_monitor,
+            weekday=Schedule.Weekday.TUESDAY,
+            start_time="10:00",
+            end_time="12:00",
+        )
+
+        respuesta = self.client.get(
+            "/api/v1/schedules/",
+            {
+                "page": 1,
+                "page_size": 8,
+                "search": "martin mercha",
+                "department": DepartmentChoices.ELECTRICAL,
+                "monitor_status": "active",
+            },
+        )
+
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(respuesta.data["count"], 1)
+        self.assertEqual(len(respuesta.data["results"]), 1)
+        self.assertEqual(respuesta.data["results"][0]["id"], str(target_schedule.id))
+
     def test_excepcion_semestre_completo_guarda_usuarios_y_bloques(self):
         horario = Schedule.objects.create(
             monitor=self.monitor, weekday=Schedule.Weekday.MONDAY, start_time="08:00", end_time="10:00",

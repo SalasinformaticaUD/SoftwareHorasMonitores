@@ -129,3 +129,22 @@ class MonitorPaginationTests(APITestCase):
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
         self.assertEqual(respuesta.data["count"], 2)
         self.assertEqual(len(respuesta.data["results"]), 1)
+
+    def test_primera_pagina_incluye_mas_de_veinte_monitores_por_defecto(self):
+        Monitor.objects.bulk_create(
+            [
+                Monitor(
+                    semester=self.semester,
+                    codigo_estudiante=f"20261{index:04d}",
+                    full_name=f"Monitor Adicional {index:02d}",
+                    department=DepartmentChoices.INFORMATICS_LABS,
+                )
+                for index in range(23)
+            ]
+        )
+
+        respuesta = self.client.get("/api/v1/monitors/?page=1")
+
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(respuesta.data["count"], 25)
+        self.assertEqual(len(respuesta.data["results"]), 25)

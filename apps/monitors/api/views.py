@@ -1,12 +1,14 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models.deletion import ProtectedError
+from django.db.models import Q
 from rest_framework import decorators, exceptions, permissions, response, status, viewsets
 
-from apps.common.choices import UserRoleChoices
+from apps.common.choices import DepartmentChoices, UserRoleChoices
+from apps.common.utils import normalize_text
 from apps.common.pagination import OptionalPageNumberPagination
 from apps.common.permissions import IsAdminOrLeader
 from apps.monitors.api.serializers import MonitorSerializer, PlatformMonitorProvisionSerializer, SemesterResetSerializer
-from apps.monitors.models import Monitor
+from apps.monitors.models import AcademicSemester, Monitor
 from apps.monitors.platform_client import verify_platform_admin_password
 from apps.monitors.selectors import visible_monitors_for_user
 from apps.monitors.services import (
@@ -33,7 +35,41 @@ class MonitorViewSet(viewsets.ModelViewSet):
     pagination_class = MonitorPagination
 
     def get_queryset(self):
-        return visible_monitors_for_user(self.request.user).order_by("full_name", "id")
+        queryset = visible_monitors_for_user(self.request.user)
+
+        search = self.request.query_params.get("search", "").strip()
+        if search:
+            for term in normalize_text(search).split():
+                queryset = queryset.filter(
+                    Q(normalized_full_name__contains=term)
+                    | Q(full_name__icontains=term)
+                    | Q(codigo_estudiante__icontains=term)
+                    | Q(numero_documento__icontains=term)
+                    | Q(user__email__icontains=term)
+                )
+
+        department = self.request.query_params.get("department", "").strip()
+        if department:
+            if department not in DepartmentChoices.values:
+                return queryset.none()
+            queryset = queryset.filter(department=department)
+
+        semester = self.request.query_params.get("semester", "").strip()
+        if semester == "ACTUAL":
+            queryset = queryset.filter(semester__is_active=True)
+        elif semester:
+            queryset = queryset.filter(semester__name=semester)
+
+        return queryset.order_by("full_name", "id")
+
+    @decorators.action(detail=False, methods=["get"], url_path="semesters")
+    def semesters(self, request):
+        visible = visible_monitors_for_user(request.user)
+        semesters = AcademicSemester.objects.filter(monitors__in=visible).distinct().order_by("-is_active", "-starts_on", "-created_at")
+        return response.Response([
+            {"name": semester.name, "is_active": semester.is_active}
+            for semester in semesters
+        ])
 
     def get_permissions(self):
         return [permission() for permission in self.permission_classes]

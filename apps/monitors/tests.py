@@ -148,3 +148,31 @@ class MonitorPaginationTests(APITestCase):
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
         self.assertEqual(respuesta.data["count"], 25)
         self.assertEqual(len(respuesta.data["results"]), 25)
+
+    def test_busqueda_se_aplica_antes_de_paginar(self):
+        Monitor.objects.bulk_create(
+            [
+                Monitor(
+                    semester=self.semester,
+                    codigo_estudiante=f"20262{index:04d}",
+                    full_name=f"Otro Monitor {index:02d}",
+                    department=DepartmentChoices.INFORMATICS_LABS,
+                )
+                for index in range(20)
+            ]
+            + [
+                Monitor(
+                    semester=self.semester,
+                    codigo_estudiante=f"202639{index}",
+                    full_name=f"Coincidencia Global {index}",
+                    department=DepartmentChoices.INFORMATICS_LABS,
+                )
+                for index in range(2)
+            ]
+        )
+
+        respuesta = self.client.get("/api/v1/monitors/?page=1&page_size=20&search=Coincidencia")
+
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        self.assertEqual(respuesta.data["count"], 2)
+        self.assertEqual(len(respuesta.data["results"]), 2)

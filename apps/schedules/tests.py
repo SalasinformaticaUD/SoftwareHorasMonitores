@@ -9,6 +9,7 @@ from openpyxl import Workbook
 from apps.common.choices import DepartmentChoices, UserRoleChoices
 from apps.monitors.models import AcademicSemester, Monitor
 from apps.schedules.models import Schedule, ScheduleException
+from apps.schedules.selectors import lateness_exception_for
 from apps.users.models import User
 
 
@@ -162,6 +163,118 @@ class ScheduleWorkbookAndExceptionTests(APITestCase):
         self.assertEqual(exception.end_date, self.semester.ends_on)
         self.assertEqual(list(exception.monitors.all()), [self.monitor])
         self.assertEqual(list(exception.schedules.all()), [horario])
+
+    def test_excepcion_global_sin_usuarios_ni_bloques(self):
+        horario = Schedule.objects.create(
+            monitor=self.monitor, weekday=Schedule.Weekday.MONDAY, start_time="08:00", end_time="10:00",
+        )
+        respuesta = self.client.post(
+            "/api/v1/schedules/exceptions/",
+            {
+                "name": "Jornada institucional global",
+                "description": "Aplica a todos los usuarios de la dependencia",
+                "department": DepartmentChoices.INFORMATICS_LABS,
+                "monitors": [],
+                "schedules": [],
+                "all_semester": False,
+                "start_date": "2026-09-01",
+                "end_date": "2026-09-02",
+                "ignore_lateness": True,
+                "approve_overtime": False,
+                "is_active": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+        exception = ScheduleException.objects.get(pk=respuesta.data["id"])
+        self.assertFalse(exception.monitors.exists())
+        self.assertFalse(exception.schedules.exists())
+        self.assertEqual(
+            lateness_exception_for(monitor=self.monitor, day=date(2026, 9, 1), schedule=horario),
+            exception,
+        )
+
+    def test_lider_crea_excepcion_para_todos_los_usuarios_de_su_dependencia(self):
+        leader = User.objects.create_user(
+            username="leader-informatics-global",
+            email="leader-informatics-global@example.test",
+            password="password",
+            role=UserRoleChoices.LEADER,
+            department=DepartmentChoices.INFORMATICS_LABS,
+        )
+        self.client.force_authenticate(leader)
+
+        respuesta = self.client.post(
+            "/api/v1/schedules/exceptions/",
+            {
+                "name": "Excepción global del líder",
+                "department": DepartmentChoices.INFORMATICS_LABS,
+                "monitors": [],
+                "schedules": [],
+                "all_semester": False,
+                "start_date": "2026-09-01",
+                "end_date": "2026-09-02",
+                "ignore_lateness": True,
+                "approve_overtime": False,
+                "is_active": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+        exception = ScheduleException.objects.get(pk=respuesta.data["id"])
+        self.assertEqual(exception.department, DepartmentChoices.INFORMATICS_LABS)
+        self.assertFalse(exception.monitors.exists())
+        self.assertFalse(exception.schedules.exists())
+
+    def test_editar_excepcion_especifica_a_todos_los_usuarios_limpia_asociaciones(self):
+        horario = Schedule.objects.create(
+            monitor=self.monitor,
+            weekday=Schedule.Weekday.MONDAY,
+            start_time="08:00",
+            end_time="10:00",
+        )
+        exception = ScheduleException.objects.create(
+            name="Excepción específica",
+            department=DepartmentChoices.INFORMATICS_LABS,
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 9, 2),
+            ignore_lateness=True,
+        )
+        exception.monitors.set([self.monitor])
+        exception.schedules.set([horario])
+
+        respuesta = self.client.patch(
+            f"/api/v1/schedules/exceptions/{exception.id}/",
+            {"monitors": [], "schedules": []},
+            format="json",
+        )
+
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        exception.refresh_from_db()
+        self.assertFalse(exception.monitors.exists())
+        self.assertFalse(exception.schedules.exists())
+
+    def test_excepcion_rechaza_alcance_parcial(self):
+        respuesta = self.client.post(
+            "/api/v1/schedules/exceptions/",
+            {
+                "name": "Alcance incompleto",
+                "department": DepartmentChoices.INFORMATICS_LABS,
+                "monitors": [str(self.monitor.id)],
+                "schedules": [],
+                "all_semester": False,
+                "start_date": "2026-09-01",
+                "end_date": "2026-09-02",
+                "ignore_lateness": True,
+                "approve_overtime": False,
+                "is_active": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_consulta_fechas_del_semestre_activo(self):
         respuesta = self.client.get("/api/v1/schedules/exceptions/active-semester/")

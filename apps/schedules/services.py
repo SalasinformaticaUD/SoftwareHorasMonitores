@@ -492,10 +492,10 @@ def save_schedule_exception(
     monitor_list = list(monitors)
     monitor_ids = {monitor.pk for monitor in monitor_list}
     schedule_list = list(schedules)
-    if not monitor_ids:
-        raise ValidationError("Selecciona al menos un usuario.")
-    if not schedule_list:
-        raise ValidationError("Selecciona al menos un bloque horario.")
+    # Sin asociaciones la excepción es global (o global para la dependencia).
+    # Una selección parcial sí es inválida porque dejaría ambiguo su alcance.
+    if bool(monitor_ids) != bool(schedule_list):
+        raise ValidationError("Selecciona usuarios y bloques, o deja ambos vacíos para aplicar la excepción a todos los usuarios.")
     if any(schedule.monitor_id not in monitor_ids for schedule in schedule_list):
         raise ValidationError("Cada bloque debe pertenecer a uno de los usuarios seleccionados.")
     if actor.role != UserRoleChoices.ADMIN and any(monitor.department != actor.department for monitor in monitor_list):
